@@ -1,12 +1,12 @@
-"""Auto-fetch official TWSE OpenAPI data + call Gemini API (free tier) to update data/latest.json."""
+"""Auto-fetch official TWSE data (index, stocks/ETFs, institutional flows) + Gemini API summary."""
 import datetime
 import json
 import os
-import urllib.error
 import urllib.request
 
 TWSE_INDEX_URL = "https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX"
 TWSE_STOCK_DAY_URL = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
+TWSE_INST_URL = "https://www.twse.com.tw/rwd/zh/fund/BFI82U?response=json"
 OUT_PATH = os.path.join("data", "latest.json")
 
 FOCUS_STOCKS = [
@@ -24,7 +24,7 @@ WEEKDAY_ZH = ["週一", "週二", "週三", "週四", "週五", "週六", "週�
 def fetch_json(url: str, timeout: int = 25):
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "tw-stock-dashboard-bot/2.1 (+https://github.com)"},
+        headers={"User-Agent": "tw-stock-dashboard-bot/2.2 (+https://github.com)"},
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
@@ -70,33 +70,90 @@ def parse_stock_row(row: dict) -> dict:
     }
 
 
+def fetch_institutional() -> dict:
+    """Fetch TWSE BFI82U institutional net buy/sell in 億元."""
+    data = fetch_json(TWSE_INST_URL)
+    rows = data.get("data", []) if isinstance(data, dict) else []
+    dealer = 0.0
+    trust = 0.0
+    foreign = 0.0
+    total = 0.0
+    found = False
+    for row in rows:
+        if len(row) < 4:
+            continue
+        name = str(row[0]).strip()
+        net = to_float(row[3])
+        if net is None:
+            continue
+        net_yi = round(net / 1e8, 2)
+        if "自營商" in name:
+            dealer = round(dealer + net_yi, 2)
+            found = True
+        elif "投信" in name:
+            trust = net_yi
+            found = True
+        elif "外資及陸資(不含外資自營商)" in name or "外資自營商" in name:
+            foreign = round(foreign + net_yi, 2)
+            found = True
+        elif "合計" in name:
+            total = net_yi
+            found = True
+    if not found:
+        return {}
+    return {
+        "date": data.get("date", ""),
+        "foreign": foreign,
+        "trust": trust,
+        "dealer": dealer,
+        "total": total,
+    }
+
+
 def call_gemini_summary(api_key: str, payload: dict) -> dict:
-    """Call Gemini REST API (Free Tier) to generate structured JSON commentary."""
+    """Call Gemini REST API (Free Tier) to generate full dashboard JSON."""
     models = ["gemini-3.8-flash", "gemini-3-flash-preview"]
     compact_context = {
         "date": payload.get("date_label"),
         "taiex": payload.get("taiex"),
+        "institutional_yi": payload.get("institutional"),
         "etfs": {
             k: {f: v.get(f) for f in ("close", "change", "pct", "vol_lots")}
             for k, v in payload.get("etfs", {}).items()
         },
         "stocks": {
-            k: {f: v.get(f) for f in ("name", "close", "change", "pct")}
+            k: {f: v.get(f) for f in ("name", "close", "change", "pct", "open", "high", "low")}
             for k, v in payload.get("stocks", {}).items()
         },
     }
 
     prompt = (
-        "你是「台股少年」盤後分析師，請根據以下今日台灣證交所收盤數據，"
-        "用白話、專業、客觀且不誇張的繁體中文，輸出一個嚴格的 JSON 物件（不要加 Markdown 標記）：\n"
+        "你是「台股少年」盤後分析師，請嚴格根據以下今日台灣證交所收盤與三大法人數據，"
+        "用白話、客觀、不誇張、不捏造未提供新聞的繁體中文，輸出單一 JSON 物件（不要加 Markdown 標記）。\n"
+        "JSON 欄位格式：\n"
         "{\n"
-        '  "market_score": 0到100整數（綜合大盤漲跌與權值強弱）,\n'
+        '  "market_score": 0到100整數,\n'
         '  "market_status": "紅燈偏多 / 黃燈震盪 / 綠燈警戒 三選一加簡短括號原因",\n'
         '  "suggested_equity": "例如：建議持股 55%–65%",\n'
         '  "market_one_liner": "25字內大盤一句話摘要",\n'
         '  "etf_00878_advice": "60字內00878今日收盤與防禦觀察建議（勿提任何個人持股或金額）",\n'
-        '  "scenario_a_summary": "70字內明日偏多反彈情境說明",\n'
-        '  "scenario_b_summary": "70字內明日震盪回測情境說明"\n'
+        '  "key_levels_line": "根據今日加權收盤估算的分水嶺、關鍵防守與下檔支撐",\n'
+        '  "scenario_a_title": "情境 A｜短線偏多反彈條件標題",\n'
+        '  "scenario_a_summary": "70字內明日偏多情境說明",\n'
+        '  "scenario_a_tip": "觀察重點：45字內偏多情境的操作觀察（勿提個人金額）",\n'
+        '  "scenario_b_title": "情境 B｜震盪整理回測條件標題",\n'
+        '  "scenario_b_summary": "70字內明日震盪回測情境說明",\n'
+        '  "scenario_b_tip": "風險提醒：45字內防守與風險提醒（勿提個人金額）",\n'
+        '  "quadrants": {\n'
+        '    "leader": {"title": "領頭強勢族群簡稱", "desc": "45字內依今日收盤數據歸納"},\n'
+        '    "attack": {"title": "次強或抗跌族群簡稱", "desc": "45字內依今日收盤數據歸納"},\n'
+        '    "defense": {"title": "高股息與金融防守簡稱", "desc": "45字內依00878/00919/00929/金融表現歸納"},\n'
+        '    "risk": {"title": "轉弱或高波動族群簡稱", "desc": "45字內依今日跌幅較重個股歸納"}\n'
+        "  },\n"
+        '  "stock_notes": {\n'
+        '    "2330": {"score": "+1.0 分 或 -1.0 分", "support": "價位區間", "resistance": "價位區間", "stop": "破 XXX", "tech": "28字內短評", "fund": "25字內觀察重點", "chip": "25字內盤面強弱"},\n'
+        '    "...請為資料中所有 stocks 代號輸出同樣結構..."\n'
+        "  }\n"
         "}\n\n"
         f"今日收盤數據：\n{json.dumps(compact_context, ensure_ascii=False)}"
     )
@@ -104,7 +161,7 @@ def call_gemini_summary(api_key: str, payload: dict) -> dict:
     body = json.dumps({
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {
-            "temperature": 0.3,
+            "temperature": 0.25,
             "responseMimeType": "application/json",
         },
     }).encode("utf-8")
@@ -122,7 +179,7 @@ def call_gemini_summary(api_key: str, payload: dict) -> dict:
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=40) as resp:
+            with urllib.request.urlopen(req, timeout=55) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
             if text.startswith("```"):
@@ -147,14 +204,15 @@ def main():
         "date_slash": date_slash,
         "date_short": date_short,
         "date_label": f"{date_slash} {weekday}",
-        "source": "TWSE OpenAPI + Gemini API",
+        "source": "TWSE OpenAPI + BFI82U + Gemini API",
         "taiex": {},
+        "institutional": {},
         "stocks": {},
         "etfs": {},
         "ai_summary": {},
     }
 
-    # 1. Fetch TAIEX from TWSE MI_INDEX
+    # 1. TAIEX
     try:
         indices = fetch_json(TWSE_INDEX_URL)
         if isinstance(indices, list):
@@ -167,16 +225,18 @@ def main():
                     pct = to_float(row.get("漲跌百分比"))
                     if pct is not None and sign < 0 and pct > 0:
                         pct = -pct
-                    payload["taiex"] = {
-                        "close": close,
-                        "change": change,
-                        "pct": pct,
-                    }
+                    payload["taiex"] = {"close": close, "change": change, "pct": pct}
                     break
     except Exception as exc:
         payload["taiex_error"] = str(exc)
 
-    # 2. Fetch listed stocks & ETFs from TWSE STOCK_DAY_ALL
+    # 2. Institutional net buy/sell (BFI82U)
+    try:
+        payload["institutional"] = fetch_institutional()
+    except Exception as exc:
+        payload["institutional_error"] = str(exc)
+
+    # 3. Listed stocks & ETFs
     try:
         rows = fetch_json(TWSE_STOCK_DAY_URL)
         if isinstance(rows, list):
@@ -191,7 +251,7 @@ def main():
     except Exception as exc:
         payload["stocks_error"] = str(exc)
 
-    # 3. Call Gemini API if GEMINI_API_KEY is configured in GitHub Secrets
+    # 4. Gemini full-page JSON summary
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if api_key:
         payload["ai_summary"] = call_gemini_summary(api_key, payload)
@@ -200,7 +260,7 @@ def main():
 
     with open(OUT_PATH, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
-    print(f"Updated {OUT_PATH} at {payload['updated_at']} (stocks={len(payload['stocks'])}, etfs={len(payload['etfs'])})")
+    print(f"Updated {OUT_PATH} at {payload['updated_at']} (stocks={len(payload['stocks'])}, etfs={len(payload['etfs'])}, inst={bool(payload['institutional'])})")
 
 
 if __name__ == "__main__":
