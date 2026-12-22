@@ -397,7 +397,7 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 class="text-base font-bold text-slate-900">明日（12/23 週三）走勢情境機率樹 × 條件打分器</h2>
-                <p class="text-xs text-slate-500">分水嶺：<strong class="text-slate-800">39,100 點（月線）</strong>｜關鍵防守 38,437｜下檔 38,000</p>
+                <p id="keyLevelsLine" class="text-xs text-slate-500">分水嶺：<strong class="text-slate-800">39,100 點（月線）</strong>｜關鍵防守 38,437｜下檔 38,000</p>
               </div>
               <div class="flex gap-1.5">
                 <button type="button" data-scenario="A" id="scenarioBtnA" class="scenario-btn active text-xs px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 font-medium">情境 A（34%）</button>
@@ -1431,6 +1431,20 @@
           if (etfUpdated) renderEtfUniverse();
         }
 
+        // Update institutional bar chart from TWSE BFI82U
+        if (d.institutional && d.institutional.total !== undefined && instChart) {
+          const ins = d.institutional;
+          const vals = [Number(ins.foreign || 0), Number(ins.trust || 0), Number(ins.dealer || 0), Number(ins.total || 0)];
+          instChart.data.datasets[0].data = vals;
+          instChart.data.datasets[0].backgroundColor = [
+            vals[0] >= 0 ? '#ef4444' : '#10b981',
+            vals[1] >= 0 ? '#f97316' : '#34d399',
+            vals[2] >= 0 ? '#fb7185' : '#059669',
+            '#1e3a8a'
+          ];
+          instChart.update();
+        }
+
         if (d.ai_summary && !d.ai_summary.error && !d.ai_summary.skipped) {
           const ai = d.ai_summary;
           if (ai.market_score != null) {
@@ -1443,9 +1457,55 @@
           setText('suggestedEquityText', ai.suggested_equity);
           setText('marketOneLiner', ai.market_one_liner);
           setText('etf00878Advice', ai.etf_00878_advice);
+          setText('keyLevelsLine', ai.key_levels_line);
+
+          // Update 4-quadrant sector rotation cards
+          if (ai.quadrants) {
+            ['leader', 'attack', 'defense', 'risk'].forEach(k => {
+              const q = ai.quadrants[k];
+              const card = document.querySelector(`[data-quad-card="${k}"]`);
+              if (q && card) {
+                const tEl = card.querySelector('div');
+                const pEl = card.querySelector('p');
+                if (tEl && q.title) tEl.textContent = q.title;
+                if (pEl && q.desc) pEl.textContent = q.desc;
+              }
+            });
+          }
+
+          // Update next-day scenario titles, summaries & tips
+          if (ai.scenario_a_title) scenarios.A.title = ai.scenario_a_title;
           if (ai.scenario_a_summary) scenarios.A.summary = ai.scenario_a_summary;
+          if (ai.scenario_a_tip) scenarios.A.tip = ai.scenario_a_tip;
+          if (ai.scenario_b_title) scenarios.B.title = ai.scenario_b_title;
           if (ai.scenario_b_summary) scenarios.B.summary = ai.scenario_b_summary;
+          if (ai.scenario_b_tip) scenarios.B.tip = ai.scenario_b_tip;
           renderScenario(activeScenarioKey);
+
+          // Update 15-stock notes, support/resistance & score badges
+          if (ai.stock_notes) {
+            let notesUpdated = false;
+            stocksData.forEach(s => {
+              const n = ai.stock_notes[s.code];
+              if (n) {
+                if (n.score) {
+                  s.score = n.score;
+                  const num = parseFloat(String(n.score).replace(/[^\d.\-+]/g, ''));
+                  if (!isNaN(num)) {
+                    s.badgeCls = num >= 1 ? 'bg-rose-100 text-rose-700' : (num <= -1 ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-700');
+                  }
+                }
+                if (n.support) s.support = n.support;
+                if (n.resistance) s.resistance = n.resistance;
+                if (n.stop) s.stop = n.stop;
+                if (n.tech) s.tech = n.tech;
+                if (n.fund) s.fund = n.fund;
+                if (n.chip) s.chip = n.chip;
+                notesUpdated = true;
+              }
+            });
+            if (notesUpdated) renderStocks();
+          }
         }
       } catch (_) {
         // Fallback silently to embedded static snapshot
