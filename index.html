@@ -58,9 +58,9 @@
     <!-- Top Status & Privacy Mode Bar -->
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4 px-1">
       <div class="flex flex-wrap items-center gap-2 text-[11px] sm:text-xs text-slate-600">
-        <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full fresh-badge font-semibold">
+        <span id="topStatusBadge" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full fresh-badge font-semibold">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
-          收盤／三大法人／8 檔 ETF：2026/12/22 定案
+          <span id="topStatusText">收盤／三大法人／8 檔 ETF：2026/12/22 定案</span>
         </span>
         <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full pending-badge font-semibold">
           <i data-lucide="clock" class="w-3 h-3"></i>
@@ -84,7 +84,7 @@
         <div class="border-b border-slate-300/80 pb-4">
           <div class="flex items-center justify-between gap-2">
             <span class="text-[11px] font-bold tracking-wider uppercase text-blue-700">台股少年・戰情室 v2.1</span>
-            <span class="text-[11px] font-medium px-2 py-0.5 rounded bg-white/80 text-slate-700 border border-slate-300/80">2026/12/22 週二</span>
+            <span id="sidebarDateBadge" class="text-[11px] font-medium px-2 py-0.5 rounded bg-white/80 text-slate-700 border border-slate-300/80">2026/12/22 週二</span>
           </div>
           <h1 class="text-xl font-bold text-slate-900 mt-1.5">雙欄 × 三大分頁儀表板</h1>
           <p class="text-[11px] text-slate-600 mt-1">結合每日盤後戰情與三大分頁結構，手機 3 分鐘快速看完大盤、個股與 ETF。</p>
@@ -94,19 +94,19 @@
         <div class="bg-white/85 border border-slate-300/70 rounded-xl p-4 space-y-3 shadow-sm">
           <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-semibold text-slate-600">大盤環境溫度計</span>
-            <span class="inline-flex items-center gap-1.5 text-xs font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
-              <span class="w-2 h-2 rounded-full bg-amber-500"></span>黃燈震盪（失守月線防線）
+            <span id="marketStatusBadge" class="inline-flex items-center gap-1.5 text-xs font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+              <span class="w-2 h-2 rounded-full bg-amber-500"></span><span id="marketStatusText">黃燈震盪（失守月線防線）</span>
             </span>
           </div>
           <div class="flex items-baseline justify-between">
-            <div class="text-3xl font-extrabold text-slate-900">50 <span class="text-sm font-normal text-slate-500">/ 100 分</span></div>
-            <div class="text-xs text-blue-700 font-semibold">建議持股 55%–65%</div>
+            <div class="text-3xl font-extrabold text-slate-900"><span id="marketScoreNum">50</span> <span class="text-sm font-normal text-slate-500">/ 100 分</span></div>
+            <div id="suggestedEquityText" class="text-xs text-blue-700 font-semibold">建議持股 55%–65%</div>
           </div>
           <div class="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden">
-            <div class="h-full bg-gradient-to-r from-amber-400 to-rose-500 rounded-full" style="width: 50%"></div>
+            <div id="marketScoreBar" class="h-full bg-gradient-to-r from-amber-400 to-rose-500 rounded-full" style="width: 50%"></div>
           </div>
           <div class="flex items-center justify-between text-[11px]">
-            <span class="text-slate-500">大跌 853 點回測 38,667，中小型股較抗跌</span>
+            <span id="marketOneLiner" class="text-slate-500">大跌 853 點回測 38,667，中小型股較抗跌</span>
             <button type="button" data-help-toggle="help-score" class="text-blue-700 font-semibold hover:underline shrink-0 ml-2">怎麼算？</button>
           </div>
           <div id="help-score" class="hidden bg-slate-50 border border-slate-200 rounded-lg p-3 text-[11px] text-slate-600 space-y-1.5 leading-relaxed">
@@ -123,17 +123,17 @@
         <div class="bg-white/85 border border-slate-300/70 rounded-xl p-4 space-y-3 shadow-sm">
           <div class="flex items-center justify-between gap-2">
             <div class="text-xs font-bold text-blue-700">00878 今日報價與觀察建議</div>
-            <span class="text-[10px] font-semibold px-2 py-0.5 rounded fresh-badge">12/22 收盤已更新</span>
+            <span id="etf00878DateBadge" class="text-[10px] font-semibold px-2 py-0.5 rounded fresh-badge">12/22 收盤已更新</span>
           </div>
 
           <div class="flex items-end justify-between border-b border-slate-200/80 pb-3">
             <div>
-              <div class="text-[11px] text-slate-500">今日收盤價（12/22）</div>
-              <div class="text-3xl font-extrabold text-slate-900 leading-tight">27.97 <span class="text-sm font-medium text-slate-500">元</span></div>
+              <div id="etf00878DateLabel" class="text-[11px] text-slate-500">今日收盤價（12/22）</div>
+              <div class="text-3xl font-extrabold text-slate-900 leading-tight"><span id="etf00878Price">27.97</span> <span class="text-sm font-medium text-slate-500">元</span></div>
             </div>
             <div class="text-right">
-              <div class="text-sm font-bold text-emerald-700">▼ -0.30（-1.06%）</div>
-              <div class="text-[11px] text-slate-500 mt-0.5">開 28.22 / 高 28.44｜量 29,320 張</div>
+              <div id="etf00878Change" class="text-sm font-bold text-emerald-700">▼ -0.30（-1.06%）</div>
+              <div id="etf00878Meta" class="text-[11px] text-slate-500 mt-0.5">開 28.22 / 高 28.44｜量 29,320 張</div>
             </div>
           </div>
 
@@ -141,7 +141,7 @@
             <div class="text-[11px] font-bold text-blue-800 flex items-center gap-1">
               <i data-lucide="compass" class="w-3.5 h-3.5"></i>操作與觀察建議
             </div>
-            <p class="text-xs text-slate-700 leading-relaxed">
+            <p id="etf00878Advice" class="text-xs text-slate-700 leading-relaxed">
               今日大盤急殺 -2.16%，00878 僅跌 -1.06%（相對抗跌），位於 28 元上下整理區間，高股息防禦特性明顯，可持續觀察量能與季配除息表現。
             </p>
           </div>
@@ -1360,6 +1360,98 @@
     });
 
 
+
+    async function loadLatestAutoData() {
+      try {
+        const res = await fetch('data/latest.json?t=' + Date.now(), { cache: 'no-store' });
+        if (!res.ok) return;
+        const d = await res.json();
+        if (!d || !d.date_label) return;
+
+        const setText = (id, val) => {
+          const el = document.getElementById(id);
+          if (el && val !== undefined && val !== null && val !== '') el.textContent = val;
+        };
+
+        setText('sidebarDateBadge', d.date_label);
+        if (d.taiex && d.taiex.close) {
+          const sign = d.taiex.change > 0 ? '+' : '';
+          setText('topStatusText', `自動更新：${d.date_slash}｜加權 ${Number(d.taiex.close).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}（${sign}${d.taiex.change} / ${sign}${d.taiex.pct}%）`);
+        }
+
+        if (d.etfs && d.etfs['00878'] && d.etfs['00878'].close != null) {
+          const q = d.etfs['00878'];
+          setText('etf00878DateBadge', `${d.date_short} 收盤已更新`);
+          setText('etf00878DateLabel', `今日收盤價（${d.date_short}）`);
+          setText('etf00878Price', Number(q.close).toFixed(2));
+          const chEl = document.getElementById('etf00878Change');
+          if (chEl && q.change != null && q.pct != null) {
+            const up = q.change >= 0;
+            const arrow = up ? '▲ +' : '▼ ';
+            chEl.textContent = `${arrow}${Number(q.change).toFixed(2)}（${up ? '+' : ''}${Number(q.pct).toFixed(2)}%）`;
+            chEl.className = `text-sm font-bold ${up ? 'text-rose-700' : 'text-emerald-700'}`;
+          }
+          if (q.open != null && q.high != null) {
+            const lots = q.vol_lots != null ? `｜量 ${Number(q.vol_lots).toLocaleString('en-US')} 張` : '';
+            setText('etf00878Meta', `開 ${Number(q.open).toFixed(2)} / 高 ${Number(q.high).toFixed(2)}${lots}`);
+          }
+        }
+
+        if (d.stocks) {
+          let stockUpdated = false;
+          stocksData.forEach(s => {
+            const live = d.stocks[s.code];
+            if (live && live.close != null) {
+              const sign = live.change > 0 ? '+' : '';
+              const pctStr = live.pct != null ? ` / ${sign}${live.pct}%` : '';
+              const chgStr = live.change != null ? `（${sign}${live.change}${pctStr}）` : '';
+              s.close = `${Number(live.close).toLocaleString('en-US')} 元${chgStr}`;
+              stockUpdated = true;
+            }
+          });
+          if (stockUpdated) renderStocks();
+        }
+
+        if (d.etfs) {
+          let etfUpdated = false;
+          etfUniverse.forEach(e => {
+            const live = d.etfs[e.code];
+            if (live && live.close != null) {
+              e.price = Number(live.close).toFixed(2);
+              if (live.pct != null) {
+                e.pct = Number(live.pct);
+                e.pctText = `${live.pct > 0 ? '+' : ''}${Number(live.pct).toFixed(2)}%`;
+              }
+              if (live.vol_lots != null) {
+                e.dpNote = `量 ${(live.vol_lots / 10000).toFixed(2)} 萬張`;
+              }
+              etfUpdated = true;
+            }
+          });
+          if (etfUpdated) renderEtfUniverse();
+        }
+
+        if (d.ai_summary && !d.ai_summary.error && !d.ai_summary.skipped) {
+          const ai = d.ai_summary;
+          if (ai.market_score != null) {
+            const sc = Math.max(0, Math.min(100, Number(ai.market_score)));
+            setText('marketScoreNum', String(sc));
+            const bar = document.getElementById('marketScoreBar');
+            if (bar) bar.style.width = `${sc}%`;
+          }
+          setText('marketStatusText', ai.market_status);
+          setText('suggestedEquityText', ai.suggested_equity);
+          setText('marketOneLiner', ai.market_one_liner);
+          setText('etf00878Advice', ai.etf_00878_advice);
+          if (ai.scenario_a_summary) scenarios.A.summary = ai.scenario_a_summary;
+          if (ai.scenario_b_summary) scenarios.B.summary = ai.scenario_b_summary;
+          renderScenario(activeScenarioKey);
+        }
+      } catch (_) {
+        // Fallback silently to embedded static snapshot
+      }
+    }
+
     window.addEventListener('DOMContentLoaded', () => {
       if (window.lucide) lucide.createIcons();
       initOverviewCharts();
@@ -1368,6 +1460,7 @@
       renderScenario('A');
       renderEtfUniverse();
       renderEtfDetail('0050');
+      loadLatestAutoData();
     });
   </script>
 </body>
