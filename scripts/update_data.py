@@ -1,4 +1,4 @@
-"""Auto-fetch official TWSE data (index, stocks/ETFs, institutional flows) + Gemini API summary."""
+"""Auto-fetch official TWSE data (index, stocks/ETFs, institutional flows) + Gemini API (台股少年 v2.1 synced prompt)."""
 import datetime
 import json
 import os
@@ -20,11 +20,20 @@ FOCUS_ETFS = [
 ]
 WEEKDAY_ZH = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"]
 
+SKILL_SYSTEM_RULES = """你是「台股少年」盤後戰情室分析師，請嚴格遵守以下核心規範：
+1. 語氣與可讀性：白話、像懂盤的朋友聊盤後，把法人術語翻譯成人話（短句好讀），但保留完整分析深度，不喊單、不製造恐慌、不使用誇張字眼。
+2. 零捏造原則：所有數字、漲跌幅與法人金額「只能」依據本次提供的證交所 API 數據；絕對禁止捏造未提供的新聞事件、美股收盤、10Y 美債殖利率或外資台指期未平倉口數。
+3. 公開版隱私鐵律：禁止提及任何個人持股張數／股數、均價、帳面損益、扣款金額、國泰／元大帳戶、備用金或信貸數字。
+4. 00878 追蹤規則：只呈現今日收盤、漲跌與防禦／觀察建議，禁止出現攤平試算或加碼金額計算。
+5. 條件式情境框架：依據「加權漲跌與價位、三大法人買賣超方向、權值股（2330/2454/2317）強弱、高股息與金融防禦力、波動與風險情緒」五個面向綜合評估，輸出客觀的 0–100 環境分數與建議持股區間。
+6. 15 檔個股評分卡：為資料中每一檔 stocks 代號輸出評分（-3.0～+3.0 分格式，如 "+1.0 分" / "-1.5 分"）、支撐／壓力／停損（如 "破 XXX"）與技術、基本、籌碼三面向短評；資料未涵蓋的籌碼細項請以當日漲跌結構與相對大盤強弱說明，勿瞎編券商分點。
+7. 輸出格式：只能輸出合法的單一 JSON 物件，不要加 Markdown ``` 標記或任何額外說明文字。"""
+
 
 def fetch_json(url: str, timeout: int = 25):
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "tw-stock-dashboard-bot/2.2 (+https://github.com)"},
+        headers={"User-Agent": "tw-stock-dashboard-bot/2.3 (+[https://github.com](https://github.com))"},
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
@@ -111,7 +120,7 @@ def fetch_institutional() -> dict:
 
 
 def call_gemini_summary(api_key: str, payload: dict) -> dict:
-    """Call Gemini REST API (Free Tier) to generate full dashboard JSON."""
+    """Call Gemini REST API (Free Tier) using 台股少年 v2.1 synced rules."""
     models = ["gemini-3.8-flash", "gemini-3-flash-preview"]
     compact_context = {
         "date": payload.get("date_label"),
@@ -128,34 +137,33 @@ def call_gemini_summary(api_key: str, payload: dict) -> dict:
     }
 
     prompt = (
-        "你是「台股少年」盤後分析師，請嚴格根據以下今日台灣證交所收盤與三大法人數據，"
-        "用白話、客觀、不誇張、不捏造未提供新聞的繁體中文，輸出單一 JSON 物件（不要加 Markdown 標記）。\n"
-        "JSON 欄位格式：\n"
+        f"{SKILL_SYSTEM_RULES}\n\n"
+        "請輸出符合以下結構的 JSON 物件：\n"
         "{\n"
         '  "market_score": 0到100整數,\n'
         '  "market_status": "紅燈偏多 / 黃燈震盪 / 綠燈警戒 三選一加簡短括號原因",\n'
         '  "suggested_equity": "例如：建議持股 55%–65%",\n'
-        '  "market_one_liner": "25字內大盤一句話摘要",\n'
-        '  "etf_00878_advice": "60字內00878今日收盤與防禦觀察建議（勿提任何個人持股或金額）",\n'
-        '  "key_levels_line": "根據今日加權收盤估算的分水嶺、關鍵防守與下檔支撐",\n'
+        '  "market_one_liner": "25字內大盤白話一句話摘要",\n'
+        '  "etf_00878_advice": "60字內00878今日收盤、相對大盤強弱與觀察建議（嚴禁攤平計算與個人部位）",\n'
+        '  "key_levels_line": "分水嶺：XXX 點｜關鍵防守 XXX｜下檔 XXX",\n'
         '  "scenario_a_title": "情境 A｜短線偏多反彈條件標題",\n'
-        '  "scenario_a_summary": "70字內明日偏多情境說明",\n'
-        '  "scenario_a_tip": "觀察重點：45字內偏多情境的操作觀察（勿提個人金額）",\n'
+        '  "scenario_a_summary": "70字內明日偏多反彈條件與觀察指標",\n'
+        '  "scenario_a_tip": "觀察重點：45字內偏多情境的操作紀律（不提個人金額）",\n'
         '  "scenario_b_title": "情境 B｜震盪整理回測條件標題",\n'
-        '  "scenario_b_summary": "70字內明日震盪回測情境說明",\n'
-        '  "scenario_b_tip": "風險提醒：45字內防守與風險提醒（勿提個人金額）",\n'
+        '  "scenario_b_summary": "70字內明日震盪回測條件與防守關鍵",\n'
+        '  "scenario_b_tip": "風險提醒：45字內防守與零槓桿提醒（不提個人金額）",\n'
         '  "quadrants": {\n'
-        '    "leader": {"title": "領頭強勢族群簡稱", "desc": "45字內依今日收盤數據歸納"},\n'
-        '    "attack": {"title": "次強或抗跌族群簡稱", "desc": "45字內依今日收盤數據歸納"},\n'
-        '    "defense": {"title": "高股息與金融防守簡稱", "desc": "45字內依00878/00919/00929/金融表現歸納"},\n'
-        '    "risk": {"title": "轉弱或高波動族群簡稱", "desc": "45字內依今日跌幅較重個股歸納"}\n'
+        '    "leader": {"title": "領頭強勢族群簡稱", "desc": "45字內依今日收盤數據點名領漲股"},\n'
+        '    "attack": {"title": "抗跌輪動族群簡稱", "desc": "45字內依今日收盤數據點名抗跌股"},\n'
+        '    "defense": {"title": "高股息與金融防守簡稱", "desc": "45字內依00878/00919/00929與金融股歸納"},\n'
+        '    "risk": {"title": "轉弱慎追族群簡稱", "desc": "45字內依今日跌幅較重個股歸納"}\n'
         "  },\n"
         '  "stock_notes": {\n'
-        '    "2330": {"score": "+1.0 分 或 -1.0 分", "support": "價位區間", "resistance": "價位區間", "stop": "破 XXX", "tech": "28字內短評", "fund": "25字內觀察重點", "chip": "25字內盤面強弱"},\n'
+        '    "2330": {"score": "+1.0 分 或 -1.0 分", "support": "價位區間", "resistance": "價位區間", "stop": "破 XXX", "tech": "28字內白話技術短評", "fund": "25字內觀察重點", "chip": "25字內相對大盤強弱"},\n'
         '    "...請為資料中所有 stocks 代號輸出同樣結構..."\n'
         "  }\n"
         "}\n\n"
-        f"今日收盤數據：\n{json.dumps(compact_context, ensure_ascii=False)}"
+        f"今日證交所收盤與法人數據：\n{json.dumps(compact_context, ensure_ascii=False)}"
     )
 
     body = json.dumps({
@@ -168,7 +176,7 @@ def call_gemini_summary(api_key: str, payload: dict) -> dict:
 
     last_err = None
     for model in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        url = f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){model}:generateContent"
         req = urllib.request.Request(
             url,
             data=body,
@@ -186,6 +194,7 @@ def call_gemini_summary(api_key: str, payload: dict) -> dict:
                 text = text.strip("`").replace("json", "", 1).strip()
             parsed = json.loads(text)
             parsed["model_used"] = model
+            parsed["prompt_version"] = "台股少年-v2.1-synced"
             return parsed
         except Exception as exc:
             last_err = f"{model}: {exc}"
@@ -204,7 +213,7 @@ def main():
         "date_slash": date_slash,
         "date_short": date_short,
         "date_label": f"{date_slash} {weekday}",
-        "source": "TWSE OpenAPI + BFI82U + Gemini API",
+        "source": "TWSE OpenAPI + BFI82U + Gemini API (台股少年 v2.1 synced)",
         "taiex": {},
         "institutional": {},
         "stocks": {},
@@ -251,7 +260,7 @@ def main():
     except Exception as exc:
         payload["stocks_error"] = str(exc)
 
-    # 4. Gemini full-page JSON summary
+    # 4. Gemini summary with 台股少年 v2.1 synced rules
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if api_key:
         payload["ai_summary"] = call_gemini_summary(api_key, payload)
