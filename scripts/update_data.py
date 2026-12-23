@@ -1,7 +1,10 @@
-"""Auto-fetch official TWSE data (index, stocks/ETFs, institutional flows) + Gemini API (台股少年 v2.1 synced prompt)."""
+"""Auto-fetch official TWSE data (index, stocks/ETFs, institutional flows) + Gemini API (台股少年 v2.1 synced prompt).
+v2.4: Parses the REAL trading date returned by TWSE APIs instead of stamping datetime.now() onto stale data.
+"""
 import datetime
 import json
 import os
+import re
 import urllib.request
 
 TWSE_INDEX_URL = "https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX"
@@ -33,10 +36,30 @@ SKILL_SYSTEM_RULES = """你是「台股少年」盤後戰情室分析師，請�
 def fetch_json(url: str, timeout: int = 25):
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "tw-stock-dashboard-bot/2.3 (+[https://github.com](https://github.com))"},
+        headers={
+            "User-Agent": "tw-stock-dashboard-bot/2.4 (+[https://github.com](https://github.com))",
+            "Cache-Control": "no-cache",
+        },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def parse_twse_date(val) -> datetime.date | None:
+    """Parse TWSE date strings: Gregorian '20261223', '2026/12/23', or ROC '1151223', '115/12/23'."""
+    if not val:
+        return None
+    s = re.sub(r"[^0-9]", "", str(val).strip())
+    try:
+        if len(s) == 8:  # YYYYMMDD
+            return datetime.date(int(s[:4]), int(s[4:6]), int(s[6:8]))
+        if len(s) == 7:  # ROC YYYMMDD (e.g. 1151223 -> 2026-12-23)
+            return datetime.date(int(s[:3]) + 1911, int(s[3:5]), int(s[5:7]))
+        if len(s) == 6:  # ROC YYMMDD
+            return datetime.date(int(s[:2]) + 1911, int(s[2:4]), int(s[4:6]))
+    except ValueError:
+        return None
+    return None
 
 
 def to_float(val):
@@ -69,6 +92,7 @@ def parse_stock_row(row: dict) -> dict:
     return {
         "code": row.get("Code", ""),
         "name": row.get("Name", ""),
+        "date": row.get("Date", ""),
         "close": close,
         "change": change,
         "pct": pct,
@@ -79,10 +103,11 @@ def parse_stock_row(row: dict) -> dict:
     }
 
 
-def fetch_institutional() -> dict:
+def fetch_institutional() -> tuple[dict, datetime.date | None]:
     """Fetch TWSE BFI82U institutional net buy/sell in 億元."""
     data = fetch_json(TWSE_INST_URL)
     rows = data.get("data", []) if isinstance(data, dict) else []
+    inst_date = parse_twse_date(data.get("date")) if isinstance(data, dict) else None
     dealer = 0.0
     trust = 0.0
     foreign = 0.0
@@ -109,14 +134,14 @@ def fetch_institutional() -> dict:
             total = net_yi
             found = True
     if not found:
-        return {}
+        return {}, inst_date
     return {
         "date": data.get("date", ""),
         "foreign": foreign,
         "trust": trust,
         "dealer": dealer,
         "total": total,
-    }
+    }, inst_date
 
 
 def call_gemini_summary(api_key: str, payload: dict) -> dict:
@@ -204,15 +229,16 @@ def call_gemini_summary(api_key: str, payload: dict) -> dict:
 def main():
     os.makedirs("data", exist_ok=True)
     now_tw = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
-    date_slash = now_tw.strftime("%Y/%m/%d")
-    date_short = now_tw.strftime("%m/%d")
-    weekday = WEEKDAY_ZH[now_tw.weekday()]
+    today_date = now_tw.date()
 
     payload = {
         "updated_at": now_tw.strftime("%Y/%m/%d %H:%M CST"),
-        "date_slash": date_slash,
-        "date_short": date_short,
-        "date_label": f"{date_slash} {weekday}",
+        "fetched_date": today_date.strftime("%Y/%m/%d"),
+        "date_slash": "",
+        "date_short": "",
+        "date_label": "",
+        "is_fresh_today": False,
+        "data_date_source": "fallback",
         "source": "TWSE OpenAPI + BFI82U + Gemini API (台股少年 v2.1 synced)",
         "taiex": {},
         "institutional": {},
@@ -221,12 +247,17 @@ def main():
         "ai_summary": {},
     }
 
-    # 1. TAIEX
+    taiex_date = None
+    stocks_date = None
+    inst_date = None
+
+    # 1. TAIEX (MI_INDEX)
     try:
         indices = fetch_json(TWSE_INDEX_URL)
         if isinstance(indices, list):
             for row in indices:
                 if row.get("指數") == "發行量加權股價指數":
+                    taiex_date = parse_twse_date(row.get("日期") or row.get("Date"))
                     close = to_float(row.get("收盤指數"))
                     pts = to_float(row.get("漲跌點數"))
                     sign = -1 if "-" in str(row.get("漲跌", "")) else 1
@@ -234,24 +265,31 @@ def main():
                     pct = to_float(row.get("漲跌百分比"))
                     if pct is not None and sign < 0 and pct > 0:
                         pct = -pct
-                    payload["taiex"] = {"close": close, "change": change, "pct": pct}
+                    payload["taiex"] = {
+                        "close": close,
+                        "change": change,
+                        "pct": pct,
+                        "date": taiex_date.strftime("%Y/%m/%d") if taiex_date else "",
+                    }
                     break
     except Exception as exc:
         payload["taiex_error"] = str(exc)
 
     # 2. Institutional net buy/sell (BFI82U)
     try:
-        payload["institutional"] = fetch_institutional()
+        payload["institutional"], inst_date = fetch_institutional()
     except Exception as exc:
         payload["institutional_error"] = str(exc)
 
-    # 3. Listed stocks & ETFs
+    # 3. Listed stocks & ETFs (STOCK_DAY_ALL)
     try:
         rows = fetch_json(TWSE_STOCK_DAY_URL)
         if isinstance(rows, list):
             stock_set = set(FOCUS_STOCKS)
             etf_set = set(FOCUS_ETFS)
             for row in rows:
+                if stocks_date is None:
+                    stocks_date = parse_twse_date(row.get("Date"))
                 code = row.get("Code", "")
                 if code in stock_set:
                     payload["stocks"][code] = parse_stock_row(row)
@@ -259,6 +297,29 @@ def main():
                     payload["etfs"][code] = parse_stock_row(row)
     except Exception as exc:
         payload["stocks_error"] = str(exc)
+
+    # Use the REAL trading date returned by TWSE (never fake today's date onto stale cache!)
+    real_date = taiex_date or stocks_date or inst_date or today_date
+    if taiex_date:
+        payload["data_date_source"] = "MI_INDEX"
+    elif stocks_date:
+        payload["data_date_source"] = "STOCK_DAY_ALL"
+    elif inst_date:
+        payload["data_date_source"] = "BFI82U"
+
+    date_slash = real_date.strftime("%Y/%m/%d")
+    date_short = real_date.strftime("%m/%d")
+    weekday = WEEKDAY_ZH[real_date.weekday()]
+    payload["date_slash"] = date_slash
+    payload["date_short"] = date_short
+    payload["date_label"] = f"{date_slash} {weekday}"
+    payload["is_fresh_today"] = (real_date == today_date)
+
+    if not payload["is_fresh_today"]:
+        print(
+            f"[WARN] TWSE API 尚未更新為今日 ({today_date.strftime('%Y/%m/%d')})，"
+            f"本次實際資料日期為：{date_slash}（來源：{payload['data_date_source']}）"
+        )
 
     # 4. Gemini summary with 台股少年 v2.1 synced rules
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -269,7 +330,11 @@ def main():
 
     with open(OUT_PATH, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
-    print(f"Updated {OUT_PATH} at {payload['updated_at']} (stocks={len(payload['stocks'])}, etfs={len(payload['etfs'])}, inst={bool(payload['institutional'])})")
+    print(
+        f"Updated {OUT_PATH} at {payload['updated_at']} | data_date={date_slash} "
+        f"(fresh_today={payload['is_fresh_today']}, stocks={len(payload['stocks'])}, "
+        f"etfs={len(payload['etfs'])}, inst={bool(payload['institutional'])})"
+    )
 
 
 if __name__ == "__main__":
