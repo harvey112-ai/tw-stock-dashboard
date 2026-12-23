@@ -1,10 +1,10 @@
 {
-  "updated_at": "2026/12/23 17:04 CST",
-  "fetched_date": "2026/12/23",
+  "updated_at": "2026/12/24 02:40 CST",
+  "fetched_date": "2026/12/24",
   "date_slash": "2026/12/23",
   "date_short": "12/23",
   "date_label": "2026/12/23 週三",
-  "is_fresh_today": true,
+  "is_fresh_today": false,
   "data_date_source": "TWSE_MI_INDEX",
   "source": "TWSE www.twse.com.tw MI_INDEX + BFI82U + Gemini API (台股少年 v2.1 synced)",
   "taiex": {
@@ -16,9 +16,9 @@
   "institutional": {
     "date": "20261223",
     "foreign": 0.0,
-    "trust": -77.19,
-    "dealer": 45.16,
-    "total": -32.04
+    "trust": -95.12,
+    "dealer": 45.63,
+    "total": -49.49
   },
   "stocks": {
     "2308": {
@@ -31,7 +31,7 @@
       "open": 1080.0,
       "high": 1085.0,
       "low": 990.0,
-      "vol_lots": 11465
+      "vol_lots": 11588
     },
     "2317": {
       "code": "2317",
@@ -43,7 +43,7 @@
       "open": 224.5,
       "high": 225.5,
       "low": 218.0,
-      "vol_lots": 29060
+      "vol_lots": 29075
     },
     "2330": {
       "code": "2330",
@@ -55,7 +55,7 @@
       "open": 2125.0,
       "high": 2135.0,
       "low": 2060.0,
-      "vol_lots": 25866
+      "vol_lots": 26017
     },
     "2379": {
       "code": "2379",
@@ -103,7 +103,7 @@
       "open": 298.0,
       "high": 300.0,
       "low": 272.5,
-      "vol_lots": 49318
+      "vol_lots": 49319
     },
     "2454": {
       "code": "2454",
@@ -127,7 +127,7 @@
       "open": 259.0,
       "high": 260.0,
       "low": 255.5,
-      "vol_lots": 5422
+      "vol_lots": 5439
     },
     "2618": {
       "code": "2618",
@@ -187,7 +187,7 @@
       "open": 581.0,
       "high": 590.0,
       "low": 529.0,
-      "vol_lots": 31397
+      "vol_lots": 31429
     },
     "6285": {
       "code": "6285",
