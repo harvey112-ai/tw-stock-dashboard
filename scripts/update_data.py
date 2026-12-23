@@ -1,5 +1,6 @@
-"""Auto-fetch official TWSE data (index, stocks/ETFs, institutional flows) + Gemini API (台股少年 v2.1 synced prompt).
-v2.4: Parses the REAL trading date returned by TWSE APIs instead of stamping datetime.now() onto stale data.
+"""Auto-fetch official TWSE SAME-DAY data from www.twse.com.tw (not delayed openapi!) + Gemini API (台股少年 v2.1 synced).
+v2.5: Uses www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?response=json&type=ALL for TAIEX + stocks/ETFs
+and www.twse.com.tw/rwd/zh/fund/BFI82U?response=json for full institutional net buy/sell (best run at 20:00 CST).
 """
 import datetime
 import json
@@ -7,8 +8,7 @@ import os
 import re
 import urllib.request
 
-TWSE_INDEX_URL = "https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX"
-TWSE_STOCK_DAY_URL = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
+TWSE_MI_INDEX_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?response=json&type=ALL"
 TWSE_INST_URL = "https://www.twse.com.tw/rwd/zh/fund/BFI82U?response=json"
 OUT_PATH = os.path.join("data", "latest.json")
 
@@ -33,16 +33,23 @@ SKILL_SYSTEM_RULES = """你是「台股少年」盤後戰情室分析師，請�
 7. 輸出格式：只能輸出合法的單一 JSON 物件，不要加 Markdown ``` 標記或任何額外說明文字。"""
 
 
-def fetch_json(url: str, timeout: int = 25):
+def fetch_json(url: str, timeout: int = 30):
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "tw-stock-dashboard-bot/2.4 (+[https://github.com](https://github.com))",
+            "User-Agent": "Mozilla/5.0 (compatible; tw-stock-dashboard-bot/2.5; +[https://github.com](https://github.com))",
             "Cache-Control": "no-cache",
+            "Accept": "application/json",
         },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def strip_html(val) -> str:
+    if val is None:
+        return ""
+    return re.sub(r"<[^>]+>", "", str(val)).strip()
 
 
 def parse_twse_date(val) -> datetime.date | None:
@@ -51,11 +58,11 @@ def parse_twse_date(val) -> datetime.date | None:
         return None
     s = re.sub(r"[^0-9]", "", str(val).strip())
     try:
-        if len(s) == 8:  # YYYYMMDD
+        if len(s) == 8:
             return datetime.date(int(s[:4]), int(s[4:6]), int(s[6:8]))
-        if len(s) == 7:  # ROC YYYMMDD (e.g. 1151223 -> 2026-12-23)
+        if len(s) == 7:
             return datetime.date(int(s[:3]) + 1911, int(s[3:5]), int(s[5:7]))
-        if len(s) == 6:  # ROC YYMMDD
+        if len(s) == 6:
             return datetime.date(int(s[:2]) + 1911, int(s[2:4]), int(s[4:6]))
     except ValueError:
         return None
@@ -65,7 +72,7 @@ def parse_twse_date(val) -> datetime.date | None:
 def to_float(val):
     if val is None:
         return None
-    s = str(val).replace(",", "").replace("+", "").replace(" ", "").strip()
+    s = strip_html(val).replace(",", "").replace("+", "").replace(" ", "").strip()
     if not s or s in ("--", "X", "N/A", "除息", "除權"):
         return None
     try:
@@ -74,37 +81,128 @@ def to_float(val):
         return None
 
 
-def parse_stock_row(row: dict) -> dict:
-    close = to_float(row.get("ClosingPrice"))
-    change = to_float(row.get("Change"))
-    opening = to_float(row.get("OpeningPrice"))
-    high = to_float(row.get("HighestPrice"))
-    low = to_float(row.get("LowestPrice"))
-    vol_shares = to_float(row.get("TradeVolume"))
-    vol_lots = round(vol_shares / 1000) if vol_shares is not None else None
+def parse_sign(sign_html) -> int:
+    """Return -1 if TWSE HTML sign cell indicates negative change, else +1."""
+    s = strip_html(sign_html)
+    if "-" in s or "▼" in s:
+        return -1
+    if "+" in s or "▲" in s:
+        return 1
+    raw = str(sign_html or "").lower()
+    if "green" in raw:
+        return -1
+    return 1
 
-    pct = None
-    if close is not None and change is not None:
-        prev = close - change
-        if prev > 0:
-            pct = round((change / prev) * 100, 2)
 
-    return {
-        "code": row.get("Code", ""),
-        "name": row.get("Name", ""),
-        "date": row.get("Date", ""),
-        "close": close,
-        "change": change,
-        "pct": pct,
-        "open": opening,
-        "high": high,
-        "low": low,
-        "vol_lots": vol_lots,
-    }
+def find_col(fields: list[str], *keywords: str) -> int:
+    for idx, f in enumerate(fields):
+        name = str(f).strip()
+        if any(k in name for k in keywords):
+            return idx
+    return -1
+
+
+def parse_mi_index(data: dict) -> tuple[dict, dict, dict, datetime.date | None]:
+    """Parse TAIEX, FOCUS_STOCKS, FOCUS_ETFS, and real trading date from [www.twse.com](https://www.twse.com).tw MI_INDEX JSON."""
+    taiex = {}
+    stocks = {}
+    etfs = {}
+    real_date = parse_twse_date(data.get("date")) if isinstance(data, dict) else None
+    tables = data.get("tables", []) if isinstance(data, dict) else []
+    stock_set = set(FOCUS_STOCKS)
+    etf_set = set(FOCUS_ETFS)
+
+    for tbl in tables:
+        title = str(tbl.get("title", ""))
+        fields = [str(f).strip() for f in tbl.get("fields", [])]
+        rows = tbl.get("data", [])
+        if not fields or not rows:
+            continue
+
+        # 1. TAIEX price index table
+        if "價格指數" in title and "臺灣證券交易所" in title:
+            c_idx = find_col(fields, "指數")
+            c_close = find_col(fields, "收盤指數")
+            c_sign = find_col(fields, "漲跌(+/-)", "漲跌")
+            c_pts = find_col(fields, "漲跌點數")
+            c_pct = find_col(fields, "漲跌百分比")
+            for row in rows:
+                if c_idx >= 0 and len(row) > c_idx and "發行量加權股價指數" in strip_html(row[c_idx]):
+                    close = to_float(row[c_close]) if c_close >= 0 and len(row) > c_close else None
+                    sign = parse_sign(row[c_sign]) if c_sign >= 0 and len(row) > c_sign else 1
+                    pts = to_float(row[c_pts]) if c_pts >= 0 and len(row) > c_pts else None
+                    change = round(pts * sign, 2) if pts is not None else None
+                    pct = to_float(row[c_pct]) if c_pct >= 0 and len(row) > c_pct else None
+                    if pct is not None and sign < 0 and pct > 0:
+                        pct = -pct
+                    taiex = {
+                        "close": close,
+                        "change": change,
+                        "pct": pct,
+                        "date": real_date.strftime("%Y/%m/%d") if real_date else "",
+                    }
+                    break
+
+        # 2. All daily closing quotes (stocks + ETFs)
+        if "每日收盤行情" in title:
+            c_code = find_col(fields, "證券代號")
+            c_name = find_col(fields, "證券名稱")
+            c_vol = find_col(fields, "成交股數")
+            c_open = find_col(fields, "開盤價")
+            c_high = find_col(fields, "最高價")
+            c_low = find_col(fields, "最低價")
+            c_close = find_col(fields, "收盤價")
+            c_sign = find_col(fields, "漲跌(+/-)")
+            c_diff = find_col(fields, "漲跌價差")
+            if c_code < 0 or c_close < 0:
+                continue
+
+            for row in rows:
+                if len(row) <= c_code:
+                    continue
+                code = strip_html(row[c_code])
+                if code not in stock_set and code not in etf_set:
+                    continue
+                close = to_float(row[c_close]) if len(row) > c_close else None
+                opening = to_float(row[c_open]) if c_open >= 0 and len(row) > c_open else None
+                high = to_float(row[c_high]) if c_high >= 0 and len(row) > c_high else None
+                low = to_float(row[c_low]) if c_low >= 0 and len(row) > c_low else None
+                vol_shares = to_float(row[c_vol]) if c_vol >= 0 and len(row) > c_vol else None
+                vol_lots = round(vol_shares / 1000) if vol_shares is not None else None
+                diff = to_float(row[c_diff]) if c_diff >= 0 and len(row) > c_diff else None
+                sign = parse_sign(row[c_sign]) if c_sign >= 0 and len(row) > c_sign else 1
+                change = round(diff * sign, 2) if diff is not None else None
+                if change == 0:
+                    change = 0.0
+
+                pct = None
+                if close is not None and change is not None:
+                    prev = close - change
+                    if prev > 0:
+                        pct = round((change / prev) * 100, 2)
+
+                item = {
+                    "code": code,
+                    "name": strip_html(row[c_name]) if c_name >= 0 and len(row) > c_name else "",
+                    "date": real_date.strftime("%Y/%m/%d") if real_date else "",
+                    "close": close,
+                    "change": change,
+                    "pct": pct,
+                    "open": opening,
+                    "high": high,
+                    "low": low,
+                    "vol_lots": vol_lots,
+                }
+                if code in stock_set:
+                    stocks[code] = item
+                if code in etf_set:
+                    etfs[code] = item
+
+    return taiex, stocks, etfs, real_date
 
 
 def fetch_institutional() -> tuple[dict, datetime.date | None]:
-    """Fetch TWSE BFI82U institutional net buy/sell in 億元."""
+    """Fetch TWSE BFI82U institutional net buy/sell in 億元 (full version incl. block trades after 19:40 CST)."""
     data = fetch_json(TWSE_INST_URL)
     rows = data.get("data", []) if isinstance(data, dict) else []
     inst_date = parse_twse_date(data.get("date")) if isinstance(data, dict) else None
@@ -116,7 +214,7 @@ def fetch_institutional() -> tuple[dict, datetime.date | None]:
     for row in rows:
         if len(row) < 4:
             continue
-        name = str(row[0]).strip()
+        name = strip_html(row[0])
         net = to_float(row[3])
         if net is None:
             continue
@@ -239,7 +337,7 @@ def main():
         "date_label": "",
         "is_fresh_today": False,
         "data_date_source": "fallback",
-        "source": "TWSE OpenAPI + BFI82U + Gemini API (台股少年 v2.1 synced)",
+        "source": "TWSE www.twse.com.tw MI_INDEX + BFI82U + Gemini API (台股少年 v2.1 synced)",
         "taiex": {},
         "institutional": {},
         "stocks": {},
@@ -247,65 +345,31 @@ def main():
         "ai_summary": {},
     }
 
-    taiex_date = None
-    stocks_date = None
+    mi_date = None
     inst_date = None
 
-    # 1. TAIEX (MI_INDEX)
+    # 1. Same-day TAIEX + all listed stocks & ETFs from www.twse.com.tw MI_INDEX
     try:
-        indices = fetch_json(TWSE_INDEX_URL)
-        if isinstance(indices, list):
-            for row in indices:
-                if row.get("指數") == "發行量加權股價指數":
-                    taiex_date = parse_twse_date(row.get("日期") or row.get("Date"))
-                    close = to_float(row.get("收盤指數"))
-                    pts = to_float(row.get("漲跌點數"))
-                    sign = -1 if "-" in str(row.get("漲跌", "")) else 1
-                    change = round(pts * sign, 2) if pts is not None else None
-                    pct = to_float(row.get("漲跌百分比"))
-                    if pct is not None and sign < 0 and pct > 0:
-                        pct = -pct
-                    payload["taiex"] = {
-                        "close": close,
-                        "change": change,
-                        "pct": pct,
-                        "date": taiex_date.strftime("%Y/%m/%d") if taiex_date else "",
-                    }
-                    break
+        mi_raw = fetch_json(TWSE_MI_INDEX_URL)
+        taiex, stocks, etfs, mi_date = parse_mi_index(mi_raw)
+        payload["taiex"] = taiex
+        payload["stocks"] = stocks
+        payload["etfs"] = etfs
     except Exception as exc:
-        payload["taiex_error"] = str(exc)
+        payload["mi_index_error"] = str(exc)
 
-    # 2. Institutional net buy/sell (BFI82U)
+    # 2. Full institutional net buy/sell (BFI82U)
     try:
         payload["institutional"], inst_date = fetch_institutional()
     except Exception as exc:
         payload["institutional_error"] = str(exc)
 
-    # 3. Listed stocks & ETFs (STOCK_DAY_ALL)
-    try:
-        rows = fetch_json(TWSE_STOCK_DAY_URL)
-        if isinstance(rows, list):
-            stock_set = set(FOCUS_STOCKS)
-            etf_set = set(FOCUS_ETFS)
-            for row in rows:
-                if stocks_date is None:
-                    stocks_date = parse_twse_date(row.get("Date"))
-                code = row.get("Code", "")
-                if code in stock_set:
-                    payload["stocks"][code] = parse_stock_row(row)
-                if code in etf_set:
-                    payload["etfs"][code] = parse_stock_row(row)
-    except Exception as exc:
-        payload["stocks_error"] = str(exc)
-
-    # Use the REAL trading date returned by TWSE (never fake today's date onto stale cache!)
-    real_date = taiex_date or stocks_date or inst_date or today_date
-    if taiex_date:
-        payload["data_date_source"] = "MI_INDEX"
-    elif stocks_date:
-        payload["data_date_source"] = "STOCK_DAY_ALL"
+    # Use the REAL trading date returned by TWSE
+    real_date = mi_date or inst_date or today_date
+    if mi_date:
+        payload["data_date_source"] = "TWSE_MI_INDEX"
     elif inst_date:
-        payload["data_date_source"] = "BFI82U"
+        payload["data_date_source"] = "TWSE_BFI82U"
 
     date_slash = real_date.strftime("%Y/%m/%d")
     date_short = real_date.strftime("%m/%d")
@@ -317,11 +381,11 @@ def main():
 
     if not payload["is_fresh_today"]:
         print(
-            f"[WARN] TWSE API 尚未更新為今日 ({today_date.strftime('%Y/%m/%d')})，"
+            f"[WARN] TWSE 尚未更新為今日 ({today_date.strftime('%Y/%m/%d')})，"
             f"本次實際資料日期為：{date_slash}（來源：{payload['data_date_source']}）"
         )
 
-    # 4. Gemini summary with 台股少年 v2.1 synced rules
+    # 3. Gemini summary with 台股少年 v2.1 synced rules
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if api_key:
         payload["ai_summary"] = call_gemini_summary(api_key, payload)
