@@ -2,8 +2,8 @@ name: Auto Update Taiwan Stock Dashboard
 
 on:
   schedule:
-    # 平日台灣時間 15:35 (UTC 07:35) 自動更新、抓取所有數據與大盤
-    - cron: '35 7 * * 1-5'
+    # 平日台灣時間 20:00 (UTC 12:00) 抓一次當日完整版（含三大法人鉅額交易）
+    - cron: '0 12 * * 1-5'
   workflow_dispatch:
 
 permissions:
